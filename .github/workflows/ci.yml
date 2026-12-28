@@ -14,8 +14,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  push-pr-lookup:
+    name: Check for an open PR covering this push
+    if: github.event_name == 'push' && github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      pull-requests: read
+    outputs:
+      covered: ${{ steps.lookup.outputs.covered }}
+    steps:
+      - id: lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Only skip validation when the PR workflow covers this exact commit.
+          if pulls=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+            -f state=open -f base=main -f "head=$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME") &&
+            jq -e --arg repo "$GITHUB_REPOSITORY" --arg ref "$GITHUB_REF_NAME" --arg sha "$GITHUB_SHA" \
+              'any(.[]; .state == "open" and .base.ref == "main" and .head.repo.full_name == $repo
+                and .head.ref == $ref and .head.sha == $sha)' <<< "$pulls" >/dev/null; then
+            echo "covered=true" >> "$GITHUB_OUTPUT"
+            echo "An open PR covers this commit."
+          else
+            echo "No matching PR verified. Running validation."
+          fi
+
   check:
     name: Check
+    needs: push-pr-lookup
+    if: ${{ !cancelled() && needs.push-pr-lookup.outputs.covered != 'true' }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -39,6 +67,8 @@ jobs:
 
   test:
     name: Test Suite
+    needs: push-pr-lookup
+    if: ${{ !cancelled() && needs.push-pr-lookup.outputs.covered != 'true' }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -62,6 +92,8 @@ jobs:
 
   lints:
     name: Lints
+    needs: push-pr-lookup
+    if: ${{ !cancelled() && needs.push-pr-lookup.outputs.covered != 'true' }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -92,6 +124,8 @@ jobs:
 
   grcov:
     name: Coverage
+    needs: push-pr-lookup
+    if: ${{ !cancelled() && needs.push-pr-lookup.outputs.covered != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v2
