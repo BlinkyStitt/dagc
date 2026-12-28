@@ -151,6 +151,7 @@ jobs:
   grcov_finalize:
     runs-on: ubuntu-latest
     needs: grcov
+    if: ${{ !cancelled() && needs.grcov.result == 'success' }}
     steps:
       - name: Coveralls finalization
         uses: coverallsapp/github-action@master
